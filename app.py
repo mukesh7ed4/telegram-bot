@@ -1,3 +1,4 @@
+
 import os
 import sqlite3
 import time
@@ -16,10 +17,6 @@ DELAY_SECONDS = int(DELAY_HOURS * 3600)
 
 API_URL = f"https://api.telegram.org/bot{BOT_TOKEN}"
 DB_PATH = os.path.join(os.path.dirname(__file__), "pending.db")
-
-# Public URL of this service, e.g. https://telegram-bot-f5w6.onrender.com
-# Used to build the link to static/welcome.jpg so Telegram can fetch it.
-APP_BASE_URL = os.environ.get("APP_BASE_URL", "").rstrip("/")
 
 WELCOME_CAPTION = (
     "🎉 Welcome to the group!\n\n"
@@ -55,6 +52,22 @@ def get_db():
     return conn
 
 
+WELCOME_IMAGE_PATH = os.path.join(os.path.dirname(__file__), "static", "welcome.jpg")
+
+
+def send_photo(chat_id, caption, parse_mode=None):
+    """Upload the local welcome.jpg directly to Telegram (multipart),
+    instead of passing a URL for Telegram to fetch. More reliable than
+    a URL fetch, especially on a free host that can be briefly slow."""
+    with open(WELCOME_IMAGE_PATH, "rb") as f:
+        files = {"photo": ("welcome.jpg", f, "image/jpeg")}
+        data = {"chat_id": chat_id, "caption": caption}
+        if parse_mode:
+            data["parse_mode"] = parse_mode
+        resp = requests.post(f"{API_URL}/sendPhoto", data=data, files=files, timeout=30)
+    return resp.json()
+
+
 @app.route("/", methods=["GET"])
 def health():
     return "Bot is running."
@@ -66,7 +79,6 @@ def send_welcome(chat_id, user_id, user_name):
     show up in the new member's chat list immediately). Also try a direct
     DM to the user, which only succeeds if they've messaged the bot before;
     failures there are expected and silently ignored."""
-    photo_url = f"{APP_BASE_URL}/static/welcome.jpg"
 
     # 1. Delete the previous welcome message in this channel, if any
     conn = get_db()
@@ -91,17 +103,7 @@ def send_welcome(chat_id, user_id, user_name):
     channel_caption = f"{mention}, {WELCOME_CAPTION}"
     new_message_id = None
     try:
-        resp = requests.post(
-            f"{API_URL}/sendPhoto",
-            json={
-                "chat_id": chat_id,
-                "photo": photo_url,
-                "caption": channel_caption,
-                "parse_mode": "HTML",
-            },
-            timeout=15,
-        )
-        data = resp.json()
+        data = send_photo(chat_id, channel_caption, parse_mode="HTML")
         if data.get("ok"):
             new_message_id = data["result"]["message_id"]
         else:
@@ -122,16 +124,7 @@ def send_welcome(chat_id, user_id, user_name):
 
     # 4. Try a direct DM (best-effort; fails silently if user never /start'd the bot)
     try:
-        resp = requests.post(
-            f"{API_URL}/sendPhoto",
-            json={
-                "chat_id": user_id,
-                "photo": photo_url,
-                "caption": WELCOME_CAPTION,
-            },
-            timeout=15,
-        )
-        data = resp.json()
+        data = send_photo(user_id, WELCOME_CAPTION)
         if data.get("ok"):
             log.info(f"DM welcome sent to {user_name} ({user_id})")
         else:
